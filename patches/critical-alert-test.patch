@@ -1,0 +1,124 @@
+diff --git a/Loop/Views/NotificationsCriticalAlertPermissionsView.swift b/Loop/Views/NotificationsCriticalAlertPermissionsView.swift
+index 0000000..0000000 100644
+--- a/Loop/Views/NotificationsCriticalAlertPermissionsView.swift
++++ b/Loop/Views/NotificationsCriticalAlertPermissionsView.swift
+@@ -7,6 +7,7 @@
+ 
+ import LoopKitUI
+ import SwiftUI
++import UserNotifications
+ 
+ public struct NotificationsCriticalAlertPermissionsView: View {
+     @Environment(\.dismissAction) private var dismiss
+@@ -17,6 +18,7 @@ public struct NotificationsCriticalAlertPermissionsView: View {
+     // TODO: This screen is used in both the 'old Settings UI' and the 'new Settings UI'.  This is temporary.
+     // In the old UI, it is a "top level" navigation view.  In the new UI, it is just part of the "flow".  This
+     // enum tries to make this clear, for now.
++    @State private var criticalAlertTestStatus = "Not tested"
+     public enum PresentationMode {
+         case topLevel, flow
+     }
+@@ -68,6 +70,9 @@ public struct NotificationsCriticalAlertPermissionsView: View {
+                 }
+                 if !checker.notificationCenterSettings.notificationsDisabled {
+                     timeSensitiveStatus
++                }
++                if FeatureFlags.criticalAlertsEnabled {
++                    criticalAlertTestSection
+                 }
+             }
+         }
+@@ -74,5 +79,6 @@ public struct NotificationsCriticalAlertPermissionsView: View {
+         .insetGroupedListStyle()
+         .navigationBarTitle(Text(NSLocalizedString("iOS Permissions", comment: "Notification & Critical Alert Permissions screen title")))
++        .onAppear(perform: cleanupExpiredCriticalAlertTestIfNeeded)
+     }
+ }
+ 
+@@ -182,6 +188,86 @@ extension NotificationsCriticalAlertPermissionsView {
+         }
+     }
+ 
++    private static let criticalAlertTestIdentifier = "com.loopkit.Loop.CriticalAlertDiagnosticTest"
++    private static let criticalAlertTestExpiryKey = "com.loopkit.Loop.CriticalAlertDiagnosticTestExpiry"
++
++    private var criticalAlertTestSection: some View {
++        Section(
++            header: Text("Critical Alert Test"),
++            footer: Text("Sends a test notification using the same iOS Critical Alert interruption level and default critical sound. For an audible test, leave Loop in the background. The test is cleared after 45 seconds.")
++        ) {
++            Button("Send Test Now (1-second delay)") {
++                scheduleCriticalAlertTest(after: 1)
++            }
++            Button("Schedule Test in 10 Seconds") {
++                scheduleCriticalAlertTest(after: 10)
++            }
++            Button("Cancel / Clear Test", role: .destructive) {
++                clearCriticalAlertTest()
++            }
++            Text(criticalAlertTestStatus)
++                .font(.footnote)
++                .foregroundColor(.secondary)
++        }
++    }
++
++    private func scheduleCriticalAlertTest(after delay: TimeInterval) {
++        guard !checker.notificationCenterSettings.notificationsDisabled,
++              !checker.notificationCenterSettings.criticalAlertsDisabled else {
++            criticalAlertTestStatus = "Not scheduled: enable Notifications and Critical Alerts in iOS Settings."
++            return
++        }
++
++        let content = UNMutableNotificationContent()
++        content.title = "Loop Critical Alert Test"
++        content.body = "This is a test of Loop's iOS Critical Alerts permission and delivery."
++        content.sound = .defaultCritical
++        content.interruptionLevel = .critical
++
++        let trigger: UNNotificationTrigger? = delay > 0
++            ? UNTimeIntervalNotificationTrigger(timeInterval: max(delay, 1), repeats: false)
++            : nil
++        let request = UNNotificationRequest(
++            identifier: Self.criticalAlertTestIdentifier,
++            content: content,
++            trigger: trigger
++        )
++
++        UNUserNotificationCenter.current().add(request) { error in
++            DispatchQueue.main.async {
++                if let error {
++                    self.criticalAlertTestStatus = "Scheduling failed: \(error.localizedDescription)"
++                } else {
++                    self.criticalAlertTestStatus = delay == 1
++                        ? "Scheduled for 1 second from now. Scheduling does not confirm delivery."
++                        : "Scheduled for 10 seconds from now. Scheduling does not confirm delivery."
++                }
++            }
++        }
++
++        UserDefaults.standard.set(Date().addingTimeInterval(45), forKey: Self.criticalAlertTestExpiryKey)
++        Task {
++            try? await Task.sleep(nanoseconds: 45_000_000_000)
++            clearCriticalAlertTest()
++        }
++    }
++
++    private func cleanupExpiredCriticalAlertTestIfNeeded() {
++        guard let expiry = UserDefaults.standard.object(forKey: Self.criticalAlertTestExpiryKey) as? Date,
++              expiry <= Date() else {
++            return
++        }
++        clearCriticalAlertTest()
++    }
++
++    private func clearCriticalAlertTest() {
++        let center = UNUserNotificationCenter.current()
++        center.removePendingNotificationRequests(withIdentifiers: [Self.criticalAlertTestIdentifier])
++        center.removeDeliveredNotifications(withIdentifiers: [Self.criticalAlertTestIdentifier])
++        UserDefaults.standard.removeObject(forKey: Self.criticalAlertTestExpiryKey)
++        criticalAlertTestStatus = "Test notification cleared."
++    }
++
+     private var notificationAndCriticalAlertPermissionSupportSection: some View {
+         Section(header: SectionHeader(label: NSLocalizedString("Support", comment: "Section title for Support")).padding(.leading, -16).padding(.bottom, 4)) {
+             // MARK: TO be reverted to NavigationLink once we have a page to link to
